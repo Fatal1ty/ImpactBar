@@ -67,12 +67,18 @@ struct CombatLogParser {
     }
 
     func parseNeutralizer(_ rawLine: String) -> NeutralizerEvent? {
-        guard rawLine.contains("(combat)") else { return nil }
+        guard let combat = rawLine.range(of: "(combat)") else { return nil }
 
-        let plain = stripMarkup(from: rawLine)
-        guard let message = plain.components(separatedBy: "(combat)").last?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              let groups = captures(in: message, using: Self.neutralizerRegex),
+        let markedUpMessage = rawLine[combat.upperBound...]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // EVE uses the amount's color to distinguish outgoing and incoming neutralization.
+        guard markedUpMessage.range(of: "<color=0xff7fffff>", options: [.anchored, .caseInsensitive]) != nil else {
+            return nil
+        }
+
+        let message = stripMarkup(from: markedUpMessage)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let groups = captures(in: message, using: Self.neutralizerRegex),
               groups.count == 3 else {
             return nil
         }

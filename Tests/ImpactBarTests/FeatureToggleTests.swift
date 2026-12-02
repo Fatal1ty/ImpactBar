@@ -49,9 +49,7 @@ final class FeatureToggleTests: XCTestCase {
         let model = ImpactBarModel(defaults: defaults)
         model.neutralizerFeatureEnabled = false
 
-        model.consume(
-            logLine: #"[ 2026.11.17 18:44:44 ] (combat) 180 GJ energy neutralized Gila [Example] - Medium Energy Neutralizer II"#
-        )
+        model.consume(logLine: neutralizerLine(amount: 180))
 
         XCTAssertNil(model.neutralizerState)
         XCTAssertNil(model.neutralizerTotalAmountGJ)
@@ -75,6 +73,28 @@ final class FeatureToggleTests: XCTestCase {
         model.consume(logLine: neutralizerLine(amount: 20), at: start.addingTimeInterval(601))
         XCTAssertEqual(model.neutralizerTotalAmountGJ, 20)
         XCTAssertEqual(model.neutralizerState, .draining)
+    }
+
+    func testIncomingPlayerNeutralizerDoesNotStartOrExtendOverlayActivity() {
+        let model = ImpactBarModel(defaults: defaults)
+        let start = Date()
+        let incoming = #"[ 2026.12.02 14:42:39 ] (combat) <color=0xffe57f7f><b>180 GJ</b><color=0x77ffffff><font size=10> energy neutralized </font><b>Proteus [JS666] [Example Pilot] -</b><color=0x77ffffff><font size=10> - Medium Energy Neutralizer II</font>"#
+
+        model.consume(logLine: incoming, at: start)
+        assertNeutralizerIsCleared(model)
+
+        model.consume(logLine: neutralizerLine(amount: 55), at: start)
+        let eventID = model.neutralizerEventID
+        model.consume(logLine: incoming, at: start.addingTimeInterval(599))
+
+        XCTAssertEqual(model.neutralizerEventID, eventID)
+        XCTAssertEqual(model.neutralizerLastAmountGJ, 55)
+        XCTAssertEqual(model.neutralizerTotalAmountGJ, 55)
+        XCTAssertEqual(model.neutralizerState, .draining)
+        XCTAssertEqual(model.neutralizerLastEventAt, start)
+
+        model.resetNeutralizerIfInactive(at: start.addingTimeInterval(600))
+        assertNeutralizerIsCleared(model)
     }
 
     func testOnlyNeutralizerActivityExtendsTheNeutralizerTimeout() {
@@ -144,6 +164,6 @@ final class FeatureToggleTests: XCTestCase {
     }
 
     private func neutralizerLine(amount: Int) -> String {
-        "[ 2026.11.19 12:00:00 ] (combat) \(amount) GJ energy neutralized Gila [Example] - Medium Energy Neutralizer II"
+        "[ 2026.11.19 12:00:00 ] (combat) <color=0xff7fffff><b>\(amount) GJ</b> energy neutralized Gila [Example] - Medium Energy Neutralizer II"
     }
 }
