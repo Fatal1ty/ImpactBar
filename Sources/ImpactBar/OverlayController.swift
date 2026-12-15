@@ -50,121 +50,82 @@ final class OverlayController {
     )
 
     let model: ImpactBarModel
-    let panel: NSPanel
+    let turretPanel: NSPanel
+    let missilePanel: NSPanel
     let neutralizerPanel: NSPanel
+    private lazy var missileTooltip = MissileHoverTooltip(model: model, missilePanel: missilePanel)
 
     private(set) var isVisible = true
 
+    private var panels: [(window: NSPanel, enabled: Bool)] {
+        [
+            (turretPanel, model.turretFeatureEnabled),
+            (missilePanel, model.missileFeatureEnabled),
+            (neutralizerPanel, model.neutralizerFeatureEnabled)
+        ]
+    }
+
     init(model: ImpactBarModel) {
         self.model = model
-        let panelSize = Self.panelSize(for: model.orientation)
-
-        let panel = ImpactOverlayPanel(
-            contentRect: NSRect(origin: .zero, size: panelSize),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
+        turretPanel = Self.makePanel(
+            ImpactBarView(model: model),
+            size: Self.panelSize(for: model.orientation),
+            frameName: "ImpactBar.OverlayFrame"
         )
-
-        Self.configure(panel: panel)
-        panel.contentView = MovableHostingView(rootView: ImpactBarView(model: model))
-        panel.setFrameAutosaveName("ImpactBar.OverlayFrame")
-
-        let neutralizerPanel = ImpactOverlayPanel(
-            contentRect: NSRect(
-                origin: .zero,
-                size: Self.neutralizerPanelSize
-            ),
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
+        missilePanel = Self.makePanel(
+            MissileOverlayView(model: model),
+            size: Self.panelSize(for: model.missileOrientation),
+            frameName: "ImpactBar.MissileOverlayFrame"
         )
-        Self.configure(panel: neutralizerPanel)
-        neutralizerPanel.contentView = MovableHostingView(
-            rootView: NeutralizerOverlayView(model: model)
+        neutralizerPanel = Self.makePanel(
+            NeutralizerOverlayView(model: model),
+            size: Self.neutralizerPanelSize,
+            frameName: "ImpactBar.NeutralizerOverlayFrame"
         )
-        neutralizerPanel.setFrameAutosaveName("ImpactBar.NeutralizerOverlayFrame")
-
-        self.panel = panel
-        self.neutralizerPanel = neutralizerPanel
     }
 
     func show() {
-        if !restoreSavedPosition() {
-            positionNearBottomCenter()
-        }
-        if !restoreNeutralizerPosition() {
-            positionNeutralizerNearBottomCenter()
-        }
-        updateOrientationLayout(saveFrame: false)
-        updateNeutralizerLayout(saveFrame: false)
+        restorePosition(turretPanel, size: Self.panelSize(for: model.orientation))
+        restorePosition(missilePanel, size: Self.panelSize(for: model.missileOrientation))
+        restorePosition(neutralizerPanel, size: Self.neutralizerPanelSize)
         isVisible = true
         bringToFront()
     }
 
-    func updateOrientationLayout(saveFrame: Bool = true) {
-        let currentCenter = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
-        let newSize = Self.panelSize(for: model.orientation)
-        let newFrame = NSRect(
-            x: currentCenter.x - newSize.width / 2,
-            y: currentCenter.y - newSize.height / 2,
-            width: newSize.width,
-            height: newSize.height
-        )
-        panel.setFrame(newFrame, display: true)
-        if saveFrame {
-            panel.saveFrame(usingName: "ImpactBar.OverlayFrame")
-        }
-        bringToFront()
-    }
-
-    private func updateNeutralizerLayout(saveFrame: Bool = true) {
-        let currentCenter = NSPoint(
-            x: neutralizerPanel.frame.midX,
-            y: neutralizerPanel.frame.midY
-        )
-        let newSize = Self.neutralizerPanelSize
-        let newFrame = NSRect(
-            x: currentCenter.x - newSize.width / 2,
-            y: currentCenter.y - newSize.height / 2,
-            width: newSize.width,
-            height: newSize.height
-        )
-        neutralizerPanel.setFrame(newFrame, display: true)
-        if saveFrame {
-            neutralizerPanel.saveFrame(usingName: "ImpactBar.NeutralizerOverlayFrame")
-        }
+    func updateOrientationLayout(for kind: WeaponOverlayKind) {
+        let panel = weaponPanel(for: kind)
+        resize(panel, to: Self.panelSize(for: model[keyPath: kind.orientation]))
+        panel.saveFrame(usingName: panel.frameAutosaveName)
         bringToFront()
     }
 
     func bringToFront() {
         guard isVisible else { return }
-        panel.level = Self.fullscreenOverlayLevel
-        neutralizerPanel.level = Self.fullscreenOverlayLevel
+        for (window, _) in panels {
+            window.level = Self.fullscreenOverlayLevel
+        }
         updateFeatureVisibility()
     }
 
     func updateFeatureVisibility() {
         guard isVisible else { return }
-
-        if model.turretFeatureEnabled {
-            panel.orderFrontRegardless()
-        } else {
-            panel.orderOut(nil)
+        for (window, enabled) in panels {
+            if enabled {
+                window.orderFrontRegardless()
+            } else {
+                window.orderOut(nil)
+            }
         }
-
-        if model.neutralizerFeatureEnabled {
-            neutralizerPanel.orderFrontRegardless()
-        } else {
-            neutralizerPanel.orderOut(nil)
-        }
+        missileTooltip.setTracking(model.missileFeatureEnabled && !model.isEditing)
     }
 
     func toggleVisibility() {
         if isVisible {
-            panel.orderOut(nil)
-            neutralizerPanel.orderOut(nil)
+            for (window, _) in panels {
+                window.orderOut(nil)
+            }
             isVisible = false
+            missileTooltip.setTracking(false)
         } else {
             show()
         }
@@ -172,71 +133,96 @@ final class OverlayController {
 
     func toggleEditing() {
         model.isEditing.toggle()
-        panel.ignoresMouseEvents = !model.isEditing
-        neutralizerPanel.ignoresMouseEvents = !model.isEditing
+        for (window, _) in panels {
+            window.ignoresMouseEvents = !model.isEditing
+            if !model.isEditing {
+                window.resignKey()
+                window.saveFrame(usingName: window.frameAutosaveName)
+            }
+        }
 
-        if model.isEditing {
-            if model.turretFeatureEnabled {
-                panel.makeKeyAndOrderFront(nil)
-            }
-            if model.neutralizerFeatureEnabled {
-                neutralizerPanel.orderFrontRegardless()
-            }
-        } else {
-            panel.resignKey()
-            neutralizerPanel.resignKey()
-            bringToFront()
-            panel.saveFrame(usingName: "ImpactBar.OverlayFrame")
-            neutralizerPanel.saveFrame(usingName: "ImpactBar.NeutralizerOverlayFrame")
+        bringToFront()
+        if model.isEditing && isVisible {
+            panels.first(where: { $0.enabled })?.window.makeKeyAndOrderFront(nil)
         }
     }
 
-    func resetTurretPosition() {
-        NSWindow.removeFrame(usingName: "ImpactBar.OverlayFrame")
-        positionNearBottomCenter()
-        panel.saveFrame(usingName: "ImpactBar.OverlayFrame")
+    func resetWeaponPosition(for kind: WeaponOverlayKind) {
+        resetPosition(weaponPanel(for: kind))
         bringToFront()
     }
 
     func resetNeutralizerPosition() {
-        NSWindow.removeFrame(usingName: "ImpactBar.NeutralizerOverlayFrame")
-        positionNeutralizerNearBottomCenter()
-        neutralizerPanel.saveFrame(usingName: "ImpactBar.NeutralizerOverlayFrame")
+        resetPosition(neutralizerPanel)
         bringToFront()
     }
 
     func resetAllPositions() {
-        resetTurretPosition()
-        resetNeutralizerPosition()
+        for (window, _) in panels {
+            resetPosition(window)
+        }
+        bringToFront()
     }
 
-    private func positionNearBottomCenter() {
-        guard let screen = NSScreen.main else { return }
-        let visible = screen.visibleFrame
+    private func weaponPanel(for kind: WeaponOverlayKind) -> NSPanel {
+        switch kind {
+        case .turrets: turretPanel
+        case .missiles: missilePanel
+        }
+    }
+
+    private func restorePosition(_ panel: NSPanel, size: NSSize) {
+        if panel.setFrameUsingName(panel.frameAutosaveName) {
+            resize(panel, to: size)
+        } else {
+            positionAtDefault(panel)
+        }
+    }
+
+    private func resetPosition(_ panel: NSPanel) {
+        NSWindow.removeFrame(usingName: panel.frameAutosaveName)
+        positionAtDefault(panel)
+        panel.saveFrame(usingName: panel.frameAutosaveName)
+    }
+
+    private func positionAtDefault(_ panel: NSPanel) {
+        guard let visible = NSScreen.main?.visibleFrame else { return }
+        let x = panel === missilePanel ? visible.midX + 220 : visible.midX
+        let y = panel === neutralizerPanel
+            ? visible.minY + 210
+            : visible.minY + 150 + turretPanel.frame.height / 2
         let origin = NSPoint(
-            x: visible.midX - panel.frame.width / 2,
-            y: visible.minY + 150
+            x: min(x - panel.frame.width / 2, visible.maxX - panel.frame.width),
+            y: max(y - panel.frame.height / 2, visible.minY)
         )
         panel.setFrameOrigin(origin)
     }
 
-    private func positionNeutralizerNearBottomCenter() {
-        guard let screen = NSScreen.main else { return }
-        let visible = screen.visibleFrame
-        let visualCenterY = visible.minY + 210
-        let origin = NSPoint(
-            x: visible.midX - neutralizerPanel.frame.width / 2,
-            y: visualCenterY - neutralizerPanel.frame.height / 2
+    private func resize(_ panel: NSPanel, to size: NSSize) {
+        let frame = NSRect(
+            x: panel.frame.midX - size.width / 2,
+            y: panel.frame.midY - size.height / 2,
+            width: size.width,
+            height: size.height
         )
-        neutralizerPanel.setFrameOrigin(origin)
+        panel.setFrame(frame, display: true)
     }
 
-    private func restoreSavedPosition() -> Bool {
-        panel.setFrameUsingName("ImpactBar.OverlayFrame")
-    }
-
-    private func restoreNeutralizerPosition() -> Bool {
-        neutralizerPanel.setFrameUsingName("ImpactBar.NeutralizerOverlayFrame")
+    private static func makePanel<Content: View>(
+        _ content: Content,
+        size: NSSize,
+        frameName: String
+    ) -> NSPanel {
+        let panel = ImpactOverlayPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        configure(panel: panel)
+        panel.contentView = MovableHostingView(rootView: content)
+        panel.setFrameAutosaveName(frameName)
+        return panel
     }
 
     private static func configure(panel: NSPanel) {

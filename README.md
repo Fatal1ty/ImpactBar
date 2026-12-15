@@ -5,7 +5,7 @@
 <h1 align="center">ImpactBar</h1>
 
 <p align="center">
-  Turret hit quality and capacitor pressure, at a glance.<br>
+  Turret hit quality, missile damage, and capacitor pressure, at a glance.<br>
   <sub>A native macOS combat-log overlay for EVE Online.</sub>
 </p>
 
@@ -25,16 +25,21 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/turret-overlay.gif" width="364" height="20" alt="Animated demonstration of the ImpactBar turret hit-quality overlay"><br>
+  <img src="docs/images/turret-overlay.gif" width="364" height="16" alt="Animated demonstration of the ImpactBar turret hit-quality overlay"><br>
   <sub>Turret hit-quality overlay</sub>
 </p>
 
 <p align="center">
-  <img src="docs/images/neutralizer-overlay.gif" width="364" height="68" alt="Animated demonstration of the ImpactBar energy-neutralizer overlay"><br>
+  <img src="docs/images/missile-overlay.gif" width="364" height="16" alt="Animated demonstration of the ImpactBar missile-damage overlay"><br>
+  <sub>Missile damage overlay</sub>
+</p>
+
+<p align="center">
+  <img src="docs/images/neutralizer-overlay.gif" width="364" height="78" alt="Animated demonstration of the ImpactBar energy-neutralizer overlay"><br>
   <sub>Energy-neutralizer overlay</sub>
 </p>
 
-ImpactBar puts two small overlays above EVE, so you can follow your turret application and neutralizer results during a fight. Move them where you want, enable each feature independently, and control everything from the macOS menu bar.
+ImpactBar puts small overlays above EVE so you can follow turret hit quality, missile damage, and capacitor pressure during a fight. Enable and position each overlay independently from the macOS menu bar.
 
 It reads new combat-log lines from `~/Documents/EVE/logs/Gamelogs` and processes them locally.
 
@@ -50,9 +55,9 @@ Current public builds are ad-hoc signed because the project does not yet use an 
 
 1. Launch `ImpactBar.app` and open its crosshair icon in the menu bar.
 2. Select the character whose combat log you want to follow.
-3. Enable **Turret Hit Quality**, **Energy Neutralizers**, or both.
+3. Enable any combination of **Turret Hit Quality**, **Missile Damage**, and **Energy Neutralizers**.
 4. Choose **Move Overlays**, drag the panels into position, and select **Finish Moving Overlays**.
-5. Try **Testing → Turret Overlay** or **Testing → Neutralizer Overlay** to preview the panels before a fight.
+5. Use **Testing** to preview any enabled overlay before a fight.
 
 ImpactBar starts at the end of the selected log, so launching the app or changing characters does not replay earlier combat. EVE combat logging must be enabled.
 
@@ -69,6 +74,14 @@ A slim bar shows a normalized rolling average of your last ten outgoing turret r
 - **A fresh average for each engagement.** The window resets on target, character, or game-session changes, on undocking, and after 30 seconds without a turret event.
 
 Lasers, blasters, railguns, autocannons, artillery, and entropic disintegrators are supported. Missiles, drones, and incoming damage are ignored.
+
+### 💥 Missile damage
+
+The missile overlay compares the latest missile hit of each damage type against the same target with comparable ammunition. Four segments use the EVE resistance bar colors: EM, Thermal, Kinetic, and Explosive. The strongest result fills its segment, and the other segments fill proportionally. After two or more types have landed, a light outline marks every type tied for the highest positive damage.
+
+Hover over a measured segment to see its damage as a percentage of the best observed result. Tied top results each show 100%.
+
+The strip updates on impact as the target's observed damage changes. Read it left to right horizontally or bottom to top vertically. **Missile Damage → Damage Type Legend** shows the colors in order. The missile overlay has its own position and orientation.
 
 ### ⚡ Energy neutralizers
 

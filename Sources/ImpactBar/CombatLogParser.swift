@@ -16,7 +16,12 @@ struct CombatLogParser {
     private static let qualityPattern = "Grazes|Glances Off|Hits|Penetrates|Smashes|Wrecks"
 
     private static let hitRegex = try! NSRegularExpression(
-        pattern: #"^[-+]?\d[\d ,.]*\s+to\s+(.+)\s+-\s+(.+)\s+-\s+("# + qualityPattern + #")$"#,
+        pattern: #"^([-+]?\d[\d ,.]*?)\s+to\s+(.+)\s+-\s+(.+)\s+-\s+("# + qualityPattern + #")$"#,
+        options: [.caseInsensitive]
+    )
+
+    private static let missileRegex = try! NSRegularExpression(
+        pattern: #"^(?:(\S+(?: \S+)*) )?(Mjolnir|Inferno|Scourge|Nova) ((?:(?:Rage|Fury|Javelin|Precision|Auto-Targeting) )?(?:(?:Light|Heavy|Heavy Assault|Cruise|XL Cruise) Missile|Rocket|Torpedo|XL Torpedo)(?: I)?)$"#,
         options: [.caseInsensitive]
     )
 
@@ -45,12 +50,12 @@ struct CombatLogParser {
         }
 
         if let groups = captures(in: message, using: Self.hitRegex),
-           groups.count == 3,
-           let quality = HitQuality(logLabel: groups[2]) {
+           groups.count == 4,
+           let quality = HitQuality(logLabel: groups[3]) {
             return TurretHitEvent(
                 quality: quality,
-                weapon: groups[1].trimmingCharacters(in: .whitespaces),
-                target: groups[0].trimmingCharacters(in: .whitespaces)
+                weapon: groups[2].trimmingCharacters(in: .whitespaces),
+                target: groups[1].trimmingCharacters(in: .whitespaces)
             )
         }
 
@@ -64,6 +69,30 @@ struct CombatLogParser {
         }
 
         return nil
+    }
+
+    func parseMissile(_ rawLine: String) -> MissileHitEvent? {
+        guard let combat = rawLine.range(of: "(combat)") else { return nil }
+        let message = stripMarkup(from: String(rawLine[combat.upperBound...]))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let hit = captures(in: message, using: Self.hitRegex),
+              hit[3].caseInsensitiveCompare("Hits") == .orderedSame,
+              let damage = Double(hit[0].filter { $0 != "," && !$0.isWhitespace }),
+              damage.isFinite, damage >= 0,
+              let ammo = captures(
+                  in: hit[2].trimmingCharacters(in: .whitespaces),
+                  using: Self.missileRegex
+              ),
+              let type = MissileDamageType(rawValue: ammo[1].lowercased()) else {
+            return nil
+        }
+
+        return MissileHitEvent(
+            target: hit[1].trimmingCharacters(in: .whitespaces),
+            family: "\(ammo[0]) \(ammo[2])".trimmingCharacters(in: .whitespaces).lowercased(),
+            type: type,
+            damage: damage
+        )
     }
 
     func parseNeutralizer(_ rawLine: String) -> NeutralizerEvent? {
@@ -138,8 +167,8 @@ struct CombatLogParser {
             return nil
         }
 
-        return (1..<match.numberOfRanges).compactMap { index in
-            guard let range = Range(match.range(at: index), in: text) else { return nil }
+        return (1..<match.numberOfRanges).map { index in
+            guard let range = Range(match.range(at: index), in: text) else { return "" }
             return String(text[range])
         }
     }

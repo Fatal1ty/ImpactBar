@@ -12,12 +12,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var charactersMenu: NSMenu!
     private var editingMenuItem: NSMenuItem!
     private var visibilityMenuItem: NSMenuItem!
-    private var turretFeatureEnabledMenuItem: NSMenuItem!
+    private var weaponEnabledItems: [WeaponOverlayKind: NSMenuItem] = [:]
     private var neutralizerFeatureEnabledMenuItem: NSMenuItem!
     private var shadowMenuItem: NSMenuItem!
     private var idleVisibilityMenuItem: NSMenuItem!
-    private var horizontalOrientationMenuItem: NSMenuItem!
-    private var verticalOrientationMenuItem: NSMenuItem!
+    private var weaponOrientationItems: [WeaponOverlayKind: [OverlayOrientation: NSMenuItem]] = [:]
     private var soundsEnabledMenuItem: NSMenuItem!
     private var neutralizerSoundsRootItem: NSMenuItem!
     private var neutralizerSoundsEnabledMenuItem: NSMenuItem!
@@ -123,10 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         menu.addItem(.separator())
 
-        let turretRootItem = NSMenuItem(title: "Turret Hit Quality", action: nil, keyEquivalent: "")
-        turretRootItem.image = menuSymbol("scope", description: "Turret hit quality")
-        turretRootItem.submenu = makeTurretFeatureMenu()
-        menu.addItem(turretRootItem)
+        addWeaponFeature(.turrets, symbol: "scope", to: menu)
+        addWeaponFeature(.missiles, symbol: "burst", to: menu)
 
         let neutralizerRootItem = NSMenuItem(title: "Energy Neutralizers", action: nil, keyEquivalent: "")
         neutralizerRootItem.image = menuSymbol("bolt.fill", description: "Energy neutralizers")
@@ -181,47 +178,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateAllMenuStates()
     }
 
-    private func makeTurretFeatureMenu() -> NSMenu {
-        let menu = NSMenu(title: "Turret Hit Quality")
+    private func addWeaponFeature(_ kind: WeaponOverlayKind, symbol: String, to parent: NSMenu) {
+        let root = NSMenuItem(title: kind.title, action: nil, keyEquivalent: "")
+        root.image = menuSymbol(symbol, description: kind.title)
+        parent.addItem(root)
 
-        turretFeatureEnabledMenuItem = menu.addItem(
+        let menu = NSMenu(title: kind.title)
+        root.submenu = menu
+        let enabled = menu.addItem(
             withTitle: "Enabled",
-            action: #selector(toggleTurretFeature),
+            action: #selector(toggleWeaponFeature(_:)),
             keyEquivalent: ""
         )
-        turretFeatureEnabledMenuItem.target = self
+        enabled.target = self
+        enabled.representedObject = kind.rawValue
+        weaponEnabledItems[kind] = enabled
         menu.addItem(.separator())
 
-        horizontalOrientationMenuItem = NSMenuItem(
-            title: "Horizontal",
-            action: #selector(selectOrientation(_:)),
-            keyEquivalent: ""
-        )
-        horizontalOrientationMenuItem.target = self
-        horizontalOrientationMenuItem.representedObject = OverlayOrientation.horizontal.rawValue
-        menu.addItem(horizontalOrientationMenuItem)
+        for orientation in OverlayOrientation.allCases {
+            let item = menu.addItem(
+                withTitle: orientation.rawValue.capitalized,
+                action: #selector(selectOrientation(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = (kind, orientation)
+            weaponOrientationItems[kind, default: [:]][orientation] = item
+        }
 
-        verticalOrientationMenuItem = NSMenuItem(
-            title: "Vertical",
-            action: #selector(selectOrientation(_:)),
-            keyEquivalent: ""
-        )
-        verticalOrientationMenuItem.target = self
-        verticalOrientationMenuItem.representedObject = OverlayOrientation.vertical.rawValue
-        menu.addItem(verticalOrientationMenuItem)
-
-        let legendRootItem = NSMenuItem(title: "Hit Quality Legend", action: nil, keyEquivalent: "")
-        legendRootItem.submenu = makeHitQualityLegendMenu()
-        menu.addItem(legendRootItem)
+        let legend = kind == .turrets ? makeHitQualityLegendMenu() : makeMissileLegendMenu()
+        let legendRoot = NSMenuItem(title: legend.title, action: nil, keyEquivalent: "")
+        legendRoot.submenu = legend
+        menu.addItem(legendRoot)
         menu.addItem(.separator())
 
-        menu.addItem(
+        let reset = menu.addItem(
             withTitle: "Reset Position",
-            action: #selector(resetTurretPosition),
+            action: #selector(resetWeaponPosition(_:)),
             keyEquivalent: ""
-        ).target = self
-
-        return menu
+        )
+        reset.target = self
+        reset.representedObject = kind.rawValue
     }
 
     private func makeNeutralizerFeatureMenu() -> NSMenu {
@@ -291,6 +288,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         turretTestingMenuItem.target = self
 
+        menu.addItem(
+            withTitle: "Missile Overlay",
+            action: #selector(previewMissileOverlay),
+            keyEquivalent: ""
+        ).target = self
+
         neutralizerTestingMenuItem = menu.addItem(
             withTitle: "Neutralizer Overlay",
             action: #selector(previewNeutralizerOverlay),
@@ -352,6 +355,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             menu.addItem(item)
         }
 
+        return menu
+    }
+
+    private func makeMissileLegendMenu() -> NSMenu {
+        let menu = NSMenu(title: "Damage Type Legend")
+        menu.autoenablesItems = false
+        for type in MissileDamageType.allCases {
+            let item = NSMenuItem(title: type.legendTitle, action: nil, keyEquivalent: "")
+            item.image = makeColorSwatch(type.paletteColor.appKitColor)
+            item.isEnabled = true
+            menu.addItem(item)
+        }
         return menu
     }
 
@@ -448,18 +463,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func updateFeatureMenuState() {
         let model = overlayController.model
-        turretFeatureEnabledMenuItem?.state = model.turretFeatureEnabled ? .on : .off
+        for (kind, item) in weaponEnabledItems {
+            let enabled = model[keyPath: kind.enabled]
+            item.state = enabled ? .on : .off
+            for choice in weaponOrientationItems[kind, default: [:]].values {
+                choice.isEnabled = enabled
+            }
+        }
         neutralizerFeatureEnabledMenuItem?.state = model.neutralizerFeatureEnabled ? .on : .off
-        horizontalOrientationMenuItem?.isEnabled = model.turretFeatureEnabled
-        verticalOrientationMenuItem?.isEnabled = model.turretFeatureEnabled
         turretTestingMenuItem?.isEnabled = model.turretFeatureEnabled
         neutralizerTestingMenuItem?.isEnabled = model.neutralizerFeatureEnabled
     }
 
     private func updateOrientationMenuState() {
-        let orientation = overlayController.model.orientation
-        horizontalOrientationMenuItem?.state = orientation == .horizontal ? .on : .off
-        verticalOrientationMenuItem?.state = orientation == .vertical ? .on : .off
+        let model = overlayController.model
+        for (kind, items) in weaponOrientationItems {
+            for (choice, item) in items {
+                item.state = choice == model[keyPath: kind.orientation] ? .on : .off
+            }
+        }
     }
 
     private func updateAppearanceMenuState() {
@@ -486,9 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateOverlayActionState() {
-        let hasEnabledFeature = overlayController.model.turretFeatureEnabled
-            || overlayController.model.neutralizerFeatureEnabled
-        editingMenuItem?.isEnabled = hasEnabledFeature
+        editingMenuItem?.isEnabled = overlayController.model.hasEnabledOverlay
         editingMenuItem?.title = overlayController.model.isEditing
             ? "Finish Moving Overlays"
             : "Move Overlays"
@@ -523,6 +543,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlayController.model.previewNextQuality()
     }
 
+    @objc private func previewMissileOverlay() {
+        overlayController.model.previewMissileDamage()
+        if overlayController.isVisible {
+            overlayController.bringToFront()
+        } else {
+            overlayController.show()
+        }
+        updateAllMenuStates()
+    }
+
     @objc private func previewNeutralizerOverlay() {
         overlayController.model.previewNextNeutralizerState()
     }
@@ -546,8 +576,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateOverlayActionState()
     }
 
-    @objc private func toggleTurretFeature() {
-        overlayController.model.turretFeatureEnabled.toggle()
+    @objc private func toggleWeaponFeature(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let kind = WeaponOverlayKind(rawValue: rawValue) else { return }
+        overlayController.model[keyPath: kind.enabled].toggle()
         finishEditingIfAllFeaturesAreDisabled()
         overlayController.updateFeatureVisibility()
         updateAllMenuStates()
@@ -563,8 +595,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func finishEditingIfAllFeaturesAreDisabled() {
         let model = overlayController.model
         guard model.isEditing,
-              !model.turretFeatureEnabled,
-              !model.neutralizerFeatureEnabled else {
+              !model.hasEnabledOverlay else {
             return
         }
         overlayController.toggleEditing()
@@ -609,19 +640,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func selectOrientation(_ sender: NSMenuItem) {
-        guard let rawValue = sender.representedObject as? String,
-              let orientation = OverlayOrientation(rawValue: rawValue),
-              orientation != overlayController.model.orientation else {
+        guard let (kind, orientation) = sender.representedObject as? (WeaponOverlayKind, OverlayOrientation),
+              orientation != overlayController.model[keyPath: kind.orientation] else {
             return
         }
 
-        overlayController.model.orientation = orientation
-        overlayController.updateOrientationLayout()
+        overlayController.model[keyPath: kind.orientation] = orientation
+        overlayController.updateOrientationLayout(for: kind)
         updateOrientationMenuState()
     }
 
-    @objc private func resetTurretPosition() {
-        overlayController.resetTurretPosition()
+    @objc private func resetWeaponPosition(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let kind = WeaponOverlayKind(rawValue: rawValue) else { return }
+        overlayController.resetWeaponPosition(for: kind)
     }
 
     @objc private func resetNeutralizerPosition() {
@@ -632,7 +664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Reset Overlay Positions?"
-        alert.informativeText = "Both overlays will return to their default positions."
+        alert.informativeText = "All overlays will return to their default positions."
         alert.alertStyle = .informational
         alert.addButton(withTitle: "Reset Positions")
         alert.addButton(withTitle: "Cancel")
