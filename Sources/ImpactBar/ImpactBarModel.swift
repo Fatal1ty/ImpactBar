@@ -6,12 +6,40 @@ enum OverlayOrientation: String, CaseIterable {
     case vertical
 }
 
+enum WeaponOverlayKind: String {
+    case turrets, missiles
+
+    var title: String {
+        switch self {
+        case .turrets: "Turret Hit Quality"
+        case .missiles: "Missile Damage"
+        }
+    }
+
+    @MainActor var enabled: ReferenceWritableKeyPath<ImpactBarModel, Bool> {
+        switch self {
+        case .turrets: \.turretFeatureEnabled
+        case .missiles: \.missileFeatureEnabled
+        }
+    }
+
+    @MainActor var orientation: ReferenceWritableKeyPath<ImpactBarModel, OverlayOrientation> {
+        switch self {
+        case .turrets: \.orientation
+        case .missiles: \.missileOrientation
+        }
+    }
+}
+
 @MainActor
 final class ImpactBarModel: ObservableObject {
     private static let showsShadowKey = "ImpactBar.ShowsShadow"
     private static let hidesWhenIdleKey = "ImpactBar.HidesWhenIdle"
     private static let orientationKey = "ImpactBar.Orientation"
     private static let turretFeatureEnabledKey = "ImpactBar.Features.Turrets.Enabled"
+    private static let legacyWeaponOverlayModeKey = "ImpactBar.WeaponOverlayMode"
+    private static let missileFeatureEnabledKey = "ImpactBar.Features.Missiles.Enabled"
+    private static let missileOrientationKey = "ImpactBar.MissileOrientation"
     private static let neutralizerFeatureEnabledKey = "ImpactBar.Features.Neutralizers.Enabled"
 
     @Published private(set) var quality: HitQuality?
@@ -21,6 +49,8 @@ final class ImpactBarModel: ObservableObject {
     @Published private(set) var lastEventAt: Date?
     @Published private(set) var weapon = ""
     @Published private(set) var target = ""
+    @Published private(set) var missileDamage = MissileDamageSnapshot(damage: [:])
+    @Published private(set) var missileLastEventAt: Date?
     @Published private(set) var neutralizerLastAmountGJ: Int?
     @Published private(set) var neutralizerTotalAmountGJ: Int?
     @Published private(set) var neutralizerState: NeutralizerState?
@@ -45,10 +75,26 @@ final class ImpactBarModel: ObservableObject {
             defaults.set(orientation.rawValue, forKey: Self.orientationKey)
         }
     }
+    @Published var missileOrientation: OverlayOrientation {
+        didSet {
+            defaults.set(missileOrientation.rawValue, forKey: Self.missileOrientationKey)
+        }
+    }
     @Published var turretFeatureEnabled: Bool {
         didSet {
             defaults.set(turretFeatureEnabled, forKey: Self.turretFeatureEnabledKey)
         }
+    }
+    @Published var missileFeatureEnabled: Bool {
+        didSet {
+            defaults.set(missileFeatureEnabled, forKey: Self.missileFeatureEnabledKey)
+            if oldValue && !missileFeatureEnabled {
+                resetMissiles()
+            }
+        }
+    }
+    var hasEnabledOverlay: Bool {
+        turretFeatureEnabled || missileFeatureEnabled || neutralizerFeatureEnabled
     }
     @Published var neutralizerFeatureEnabled: Bool {
         didSet {
@@ -62,6 +108,7 @@ final class ImpactBarModel: ObservableObject {
     private let parser = CombatLogParser()
     private let classifier = TurretClassifier()
     private var tracker = TurretQualityTracker()
+    private var missileTracker = MissileDamageTracker()
     private var neutralizerTracker = NeutralizerTracker()
     private var neutralizerResetTimer: Timer?
 
@@ -69,14 +116,25 @@ final class ImpactBarModel: ObservableObject {
         self.defaults = defaults
         showsShadow = defaults.object(forKey: Self.showsShadowKey) as? Bool ?? true
         hidesWhenIdle = defaults.object(forKey: Self.hidesWhenIdleKey) as? Bool ?? true
-        orientation = defaults.string(forKey: Self.orientationKey)
+        let savedOrientation = defaults.string(forKey: Self.orientationKey)
             .flatMap(OverlayOrientation.init(rawValue:)) ?? .horizontal
-        turretFeatureEnabled = defaults.object(
-            forKey: Self.turretFeatureEnabledKey
-        ) as? Bool ?? true
-        neutralizerFeatureEnabled = defaults.object(
-            forKey: Self.neutralizerFeatureEnabledKey
-        ) as? Bool ?? true
+        orientation = savedOrientation
+        missileOrientation = defaults.string(forKey: Self.missileOrientationKey)
+            .flatMap(OverlayOrientation.init(rawValue:)) ?? savedOrientation
+        neutralizerFeatureEnabled = defaults.object(forKey: Self.neutralizerFeatureEnabledKey) as? Bool ?? true
+
+        if let legacyMode = defaults.string(forKey: Self.legacyWeaponOverlayModeKey) {
+            // The old single-panel setting takes precedence over any older turret toggle.
+            turretFeatureEnabled = legacyMode == "turrets"
+            missileFeatureEnabled = legacyMode == "missiles"
+            defaults.set(turretFeatureEnabled, forKey: Self.turretFeatureEnabledKey)
+            defaults.set(missileFeatureEnabled, forKey: Self.missileFeatureEnabledKey)
+            defaults.set(missileOrientation.rawValue, forKey: Self.missileOrientationKey)
+            defaults.removeObject(forKey: Self.legacyWeaponOverlayModeKey)
+        } else {
+            turretFeatureEnabled = defaults.object(forKey: Self.turretFeatureEnabledKey) as? Bool ?? true
+            missileFeatureEnabled = defaults.bool(forKey: Self.missileFeatureEnabledKey)
+        }
     }
 
     deinit {
@@ -94,6 +152,12 @@ final class ImpactBarModel: ObservableObject {
         if neutralizerFeatureEnabled,
            let event = parser.parseNeutralizer(logLine) {
             publish(event, at: date)
+            return
+        }
+
+        if missileFeatureEnabled, let event = parser.parseMissile(logLine) {
+            missileDamage = missileTracker.record(event, at: date)
+            missileLastEventAt = date
             return
         }
 
@@ -165,6 +229,16 @@ final class ImpactBarModel: ObservableObject {
         scheduleNeutralizerReset()
     }
 
+    func previewMissileDamage() {
+        if !missileFeatureEnabled {
+            missileFeatureEnabled = true
+        }
+        missileDamage = MissileDamageSnapshot(
+            damage: [.electromagnetic: 64, .thermal: 100, .kinetic: 42, .explosive: 87]
+        )
+        missileLastEventAt = Date()
+    }
+
     func reset() {
         tracker.reset()
         quality = nil
@@ -175,6 +249,13 @@ final class ImpactBarModel: ObservableObject {
         eventID &+= 1
 
         resetNeutralizer()
+        resetMissiles()
+    }
+
+    private func resetMissiles() {
+        missileTracker = MissileDamageTracker()
+        missileDamage = MissileDamageSnapshot(damage: [:])
+        missileLastEventAt = nil
     }
 
     func resetNeutralizerIfInactive(at date: Date) {
